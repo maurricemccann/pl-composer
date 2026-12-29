@@ -385,6 +385,9 @@ impl App {
                             if let Some(f) = &c.file {
                                 ui.hyperlink_to(f.trim_start_matches("pl-short-his-"), "https://pl-curve-library.psychedluxuries.workers.dev/curate").on_hover_text("opens Curate, where you rule on it");
                             }
+                            if let Some(v) = &c.taste {
+                                ui.colored_label(GOLD, v).on_hover_text("your mark on Curate");
+                            }
                             if let Some(f) = c.piece_file.as_ref().filter(|f| std::path::Path::new(f).is_file()) {
                                 if ui.small_button("nodes").on_hover_text("open the nodes that made this card").clicked() {
                                     open = Some((f.clone(), c.shot_id.clone()));

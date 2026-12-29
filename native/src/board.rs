@@ -36,6 +36,8 @@ pub struct Card {
     pub file: Option<String>,
     pub note: Option<String>,
     pub at: Option<String>,
+    /// His /curate mark (keep, maybe, cut), written by the house loop when the card moves to Ruled.
+    pub taste: Option<String>,
     /// The render before the bed is on it; the filed clip is found from `file`.
     pub clip: Option<String>,
     /// Where the card came from, so it can open its own nodes. Only cards sent from this app carry it.
@@ -88,6 +90,7 @@ pub fn read_cards(jobs_dir: &Path, queue_path: &Path) -> Result<Vec<Card>, Strin
             file: text(st.get("file")),
             note: text(st.get("note")).or_else(|| q.and_then(|q| text(q.get("note")))),
             at: text(st.get("at")),
+            taste: text(st.get("taste")),
             clip: text(st.get("mp4")),
             piece_file: text(job.pointer("/composer/piece_file")),
             shot_id: text(job.pointer("/composer/shot")),
@@ -264,6 +267,10 @@ mod tests {
         assert_eq!(cards.len(), 1, "a broken file is skipped");
         assert_eq!((cards[0].lane.as_str(), cards[0].progress.as_deref()), ("rendering", Some("40/832")));
         assert_eq!(cards[0].bed.as_deref(), Some(r"C:\sounds\bed.wav"));
+
+        std::fs::write(dir.join("state.json"), json!({ &id: { "lane": "ruled", "taste": "keep", "file": "x-00.mp4" } }).to_string()).unwrap();
+        let cards = read_cards(&dir, &queue).unwrap();
+        assert_eq!((cards[0].lane.as_str(), cards[0].taste.as_deref()), ("ruled", Some("keep")), "his mark rides on the card");
 
         assert!(read_cards(&dir.join("nope"), &queue).is_err(), "a missing folder says so");
         let _ = std::fs::remove_dir_all(&dir);
