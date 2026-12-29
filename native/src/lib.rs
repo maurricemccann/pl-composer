@@ -12,10 +12,12 @@
 //!
 //! The layering is deliberate and worth keeping:
 //!   `types` → `emit` → `graph`   the rules, with no UI in them at all
+//!   `board`                      the render board: reads the house's job files, writes one new job
 //!   `bridge`                     the single seam between those rules and egui_snarl
 //!   `viewer`, `app`              interaction only; they ask the rules, never restate them
 
 pub mod app;
+pub mod board;
 pub mod bridge;
 pub mod emit;
 pub mod graph;

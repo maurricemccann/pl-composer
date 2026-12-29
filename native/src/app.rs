@@ -9,6 +9,7 @@
 //! Layout follows the board it replaces: the library on the left, the graph in the
 //! middle as the dark ink well §11 asks for, the spec and the render log on the right.
 
+use crate::board::{self, Card};
 use crate::bridge::{canvas_of, snarl_of, terminal_count};
 use crate::emit::{emit_spec, stamp_now};
 use crate::graph::{canvas_for, kind_spec, to_graph_nodes, GNodeData, NodeKind, NODE_GROUPS};
@@ -32,6 +33,15 @@ const DEFAULT_RENDERER: &str = r"C:\dev\OpenMontage\projects\pl-curves\compose_r
 // Bare `python` on this machine resolves to miniforge, but naming the interpreter
 // explicitly means a PATH change cannot silently send the render to a different one.
 const DEFAULT_PYTHON: &str = r"C:\Users\maurr\miniforge3\python.exe";
+// The render board's files (same defaults as the web board's app/api/board/route.ts).
+const DEFAULT_JOBS: &str = r"C:\dev\pl-tracers-hf\composer-jobs";
+const DEFAULT_QUEUE: &str = r"C:\Users\maurr\PSYCHED LUXURIES\_Jarvis\render-queue.json";
+const BOARD_PULL_SECS: u64 = 10;
+
+/// Where the app remembers the last piece it had open, so one click lands back in the work.
+fn last_piece_file() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("PL Composer").join("last-piece.txt"))
+}
 
 /// Cormorant Garamond, the house display face (`pl-os` `--font-display`). Packaged as a
 /// variable font under the plain name "Cormorant" — its own name table confirms it IS
@@ -119,6 +129,11 @@ pub struct App {
     rx: Option<Receiver<String>>,
     rendering: bool,
     status: String,
+
+    show_board: bool,
+    cards: Vec<Card>,
+    board_err: Option<String>,
+    board_pulled: Option<std::time::Instant>,
 }
 
 impl Default for App {
@@ -141,6 +156,10 @@ impl Default for App {
             rx: None,
             rendering: false,
             status: String::new(),
+            show_board: false,
+            cards: Vec::new(),
+            board_err: None,
+            board_pulled: None,
         }
     }
 }
@@ -150,6 +169,18 @@ impl App {
         install_house_look(&cc.egui_ctx);
         let mut app = App::default();
         app.load_manifest();
+        // Open on the last piece. A missing or moved file is not an error worth a red line at launch.
+        if let Some(last) = last_piece_file().and_then(|f| std::fs::read_to_string(f).ok()) {
+            let last = last.trim().to_string();
+            if std::path::Path::new(&last).is_file() {
+                app.piece_path = last;
+                app.load_piece();
+            }
+        }
+        // shortcut: lets a picture be taken of the board with no click; remove when the app has a screen test harness
+        if std::env::var("PL_COMPOSER_VIEW").as_deref() == Ok("board") {
+            app.show_board = true;
+        }
         app
     }
 
@@ -190,6 +221,7 @@ impl App {
                 self.snarl = Snarl::new();
                 self.open_shot(0);
                 self.status = format!("{}: {} shots", self.piece.piece, self.piece.shots.len());
+                self.remember_piece();
             }
             Err(e) => self.status = format!("could not read piece: {e}"),
         }
@@ -204,9 +236,99 @@ impl App {
             .map_err(|e| e.to_string())
             .and_then(|s| std::fs::write(&self.piece_path, s).map_err(|e| e.to_string()))
         {
-            Ok(()) => self.status = format!("saved {}", self.piece_path),
+            Ok(()) => {
+                self.status = format!("saved {}", self.piece_path);
+                self.remember_piece();
+            }
             Err(e) => self.status = format!("save failed: {e}"),
         }
+    }
+
+    fn remember_piece(&self) {
+        let Some(f) = last_piece_file() else { return };
+        let full = std::fs::canonicalize(&self.piece_path).map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string()).unwrap_or_else(|_| self.piece_path.clone());
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(f, full);
+    }
+
+    /* ───────────────────────── the render board ───────────────────────── */
+
+    fn pull_board(&mut self) {
+        match board::read_cards(std::path::Path::new(DEFAULT_JOBS), std::path::Path::new(DEFAULT_QUEUE)) {
+            Ok(c) => {
+                self.cards = c;
+                self.board_err = None;
+            }
+            Err(e) => self.board_err = Some(e),
+        }
+        self.board_pulled = Some(std::time::Instant::now());
+    }
+
+    /// The open shot becomes one card: a job file the house's loop renders, mixes and files to /curate.
+    fn send_card(&mut self) {
+        self.commit_shot();
+        let Some(shot) = self.shot_idx.and_then(|i| self.piece.shots.get(i)) else {
+            self.status = "open a shot first".into();
+            return;
+        };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        match board::job_for(&self.piece, shot, &self.by_id, now).and_then(|job| board::write_job(std::path::Path::new(DEFAULT_JOBS), &job)) {
+            Ok(id) => {
+                self.status = format!("card sent: {id}");
+                self.show_board = true;
+                self.pull_board();
+            }
+            Err(e) => self.status = format!("the card was not made: {e}"),
+        }
+    }
+
+    fn board_ui(&mut self, ui: &mut egui::Ui, text: egui::Color32) {
+        let red = egui::Color32::from_rgb(0xe0, 0x5a, 0x48);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            let n = self.cards.len();
+            ui.colored_label(text.gamma_multiply(0.7), format!("{n} card{} · the house moves them; you rule on /curate", if n == 1 { "" } else { "s" }));
+            match (&self.board_err, self.board_pulled) {
+                (Some(e), _) => { ui.colored_label(red, e); }
+                (None, Some(t)) => { ui.colored_label(text.gamma_multiply(0.5), format!("read {}s ago", t.elapsed().as_secs())); }
+                _ => {}
+            }
+        });
+        ui.add_space(6.0);
+        ui.columns(board::LANES.len(), |cols| {
+            for (col, (lane, label, why)) in cols.iter_mut().zip(board::LANES) {
+                let in_lane: Vec<&Card> = self.cards.iter().filter(|c| c.lane == lane).collect();
+                col.horizontal(|ui| {
+                    ui.label(egui::RichText::new(label).family(egui::FontFamily::Name(DISPLAY_FAMILY.into())).size(18.0).color(if lane == "failed" && !in_lane.is_empty() { red } else { GOLD })).on_hover_text(why);
+                    ui.colored_label(text.gamma_multiply(0.5), in_lane.len().to_string());
+                });
+                egui::containers::ScrollArea::vertical().id_salt(lane).show(col, |ui| {
+                    for c in in_lane {
+                        egui::Frame::new().stroke(egui::Stroke::new(1.0, if lane == "failed" { red } else { GOLD_DIM })).corner_radius(4.0).inner_margin(6.0).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.colored_label(text, format!("{} · {}", c.piece, c.shot)).on_hover_text(&c.id);
+                            let bed = c.bed.as_deref().and_then(|b| std::path::Path::new(b).file_stem()).map(|b| format!(" + {}", b.to_string_lossy())).unwrap_or_default();
+                            ui.colored_label(text.gamma_multiply(0.7), format!("{}{}", c.look, bed));
+                            if let (Some(p), "rendering") = (&c.progress, lane) {
+                                ui.colored_label(text, p);
+                            }
+                            if let Some(f) = &c.file {
+                                ui.hyperlink_to(f.trim_start_matches("pl-short-his-"), "https://pl-curve-library.psychedluxuries.workers.dev/curate").on_hover_text("opens Curate, where you rule on it");
+                            }
+                            if let Some(n) = &c.note {
+                                ui.colored_label(red, n.chars().take(80).collect::<String>()).on_hover_text(n);
+                            }
+                            let when = c.at.as_deref().unwrap_or(&c.created);
+                            ui.colored_label(text.gamma_multiply(0.5), when.get(5..16).unwrap_or(when).replace('T', " "));
+                        });
+                        ui.add_space(4.0);
+                    }
+                });
+            }
+        });
     }
 
     /* ───────────────────────── shots ───────────────────────── */
@@ -368,6 +490,13 @@ impl eframe::App for App {
     // the `show(ui, …)` form. Checked against the installed trait, not remembered.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.pump_log();
+        if self.show_board {
+            // The house moves cards while this window sits open: re-read on a slow tick so a card walks the lanes by itself.
+            if self.board_pulled.map_or(true, |t| t.elapsed().as_secs() >= BOARD_PULL_SECS) {
+                self.pull_board();
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        }
         if self.rendering {
             // The render runs on its own thread; without this the log would only advance
             // when the founder happened to move the mouse.
@@ -452,6 +581,20 @@ impl eframe::App for App {
                 {
                     self.render();
                 }
+                ui.separator();
+                if ui
+                    .add_enabled(self.shot_idx.is_some(), egui::Button::new("send card"))
+                    .on_hover_text("This shot becomes one card: the house renders it, puts the bed on and files it to /curate.")
+                    .clicked()
+                {
+                    self.send_card();
+                }
+                if ui.selectable_label(self.show_board, "board").on_hover_text("Every card and the lane it is in.").clicked() {
+                    self.show_board = !self.show_board;
+                    if self.show_board {
+                        self.pull_board();
+                    }
+                }
             });
         });
 
@@ -466,11 +609,12 @@ impl eframe::App for App {
         });
 
         /* ───────── library ───────── */
+        if !self.show_board {
         egui::containers::Panel::left("library").default_size(280.0).show(ui, |ui| {
             ui.heading("library");
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("filter").desired_width(120.0));
-                for k in ["media", "curve", "audio", "model"] {
+            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("filter").desired_width(240.0));
+            ui.horizontal_wrapped(|ui| {
+                for k in ["media", "curve", "audio", "model", "path"] {
                     let on = self.kind_filter.as_deref() == Some(k);
                     if ui.selectable_label(on, k).clicked() {
                         self.kind_filter = if on { None } else { Some(k.into()) };
@@ -493,8 +637,10 @@ impl eframe::App for App {
             egui::containers::ScrollArea::vertical().max_height(ui.available_height() - 220.0).show(ui, |ui| {
                 for a in &matching {
                     let dur = a.duration.map(|d| format!("  {d:.1}s")).unwrap_or_default();
+                    // Truncated, with the whole name on hover: one long file name must not widen the panel and squeeze the canvas.
                     if ui
-                        .button(format!("{}{}", a.name, dur))
+                        .add(egui::Button::new(format!("{}{}", a.name, dur)).truncate())
+                        .on_hover_text(&a.name)
                         .on_hover_text(&a.path)
                         .clicked()
                     {
@@ -509,7 +655,7 @@ impl eframe::App for App {
             // uses (`SocketType`, `kind_spec`) — one source of truth, never a second
             // description that can drift from what the graph actually enforces.
             ui.separator();
-            egui::CollapsingHeader::new("legend").default_open(true).show(ui, |ui| {
+            egui::CollapsingHeader::new("legend").default_open(false).show(ui, |ui| {
                 ui.label("sockets — a wire's colour is what it carries");
                 for t in SOCKET_TYPES {
                     let [r, g, b] = t.rgb();
@@ -521,7 +667,7 @@ impl eframe::App for App {
                 }
                 ui.add_space(6.0);
                 ui.label("nodes — right-click the canvas to add one");
-                ui.label("source: a library row you clicked. Its colour depends on what it is (media/curve/audio/model).");
+                ui.label("source: a library row you clicked. Its colour depends on what it is (media/curve/audio/model/path).");
                 for (group, kinds) in NODE_GROUPS {
                     ui.label(format!("{}:", group));
                     for k in *kinds {
@@ -539,7 +685,7 @@ impl eframe::App for App {
         });
 
         /* ───────── shots + spec ───────── */
-        egui::containers::Panel::right("right").default_size(400.0).show(ui, |ui| {
+        egui::containers::Panel::right("right").default_size(320.0).show(ui, |ui| {
             ui.heading("shots");
             let mut open: Option<usize> = None;
             let mut remove: Option<usize> = None;
@@ -672,6 +818,8 @@ impl eframe::App for App {
             });
         });
 
+        } // the side panels step aside for the board: six lanes need the width
+
         /* ───────── the ink well (§11) ───────── */
         // Founder ruling S263 (the web board already settled this — GraphCanvas.tsx,
         // app/globals.css): chrome stays cream, the canvas interior is a recessed ink
@@ -685,6 +833,10 @@ impl eframe::App for App {
         egui::containers::CentralPanel::default()
             .frame(egui::Frame::new().fill(WELL))
             .show(ui, |ui| {
+            if self.show_board {
+                self.board_ui(ui, NODE_TEXT);
+                return;
+            }
             if self.shot_idx.is_none() {
                 ui.centered_and_justified(|ui| {
                     ui.colored_label(NODE_TEXT.gamma_multiply(0.6), "open a shot, or add one");

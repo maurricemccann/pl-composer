@@ -253,6 +253,55 @@ fn node_lines(n: &GraphNode, by_id: &HashMap<String, Asset>) -> Vec<String> {
                 format!("      resolution: {}", argv("resolution")),
             ]
         }
+        "tracer_render" => {
+            // His pen path rendered by one of the house looks; the queue runs this.
+            let src = arg("source");
+            let mut out = vec![
+                format!(
+                    "  - tracer_render: {} -> {}{}",
+                    src.map(js_string).unwrap_or_else(|| "undefined".into()),
+                    out_ref,
+                    name(src)
+                ),
+                format!("      look: {}", argv("look")),
+            ];
+            for k in ["seed", "fstop", "tool"] {
+                if let Some(v) = arg(k) {
+                    if v.as_str() != Some("") {
+                        out.push(format!("      {}: {}", k, val(v)));
+                    }
+                }
+            }
+            out
+        }
+        "bed" => {
+            let track = arg("track");
+            vec![
+                format!(
+                    "  - bed: {} + {} -> {}{}",
+                    arg("source").map(js_string).unwrap_or_else(|| "undefined".into()),
+                    track.map(js_string).unwrap_or_else(|| "undefined".into()),
+                    out_ref,
+                    name(track)
+                ),
+                format!("      tail: {}", argv("tail")),
+            ]
+        }
+        "file_to_curate" => {
+            // The card: what /curate shows and what the clip is tagged with.
+            let mut out = vec![format!(
+                "  - file_to_curate: {}",
+                arg("source").map(js_string).unwrap_or_else(|| "undefined".into())
+            )];
+            for k in ["kind", "medium", "material", "technique", "piece", "words"] {
+                if let Some(v) = arg(k) {
+                    if v.as_str() != Some("") {
+                        out.push(format!("      {}: {}", k, val(v)));
+                    }
+                }
+            }
+            out
+        }
         "matte" => {
             // Not a blend: the base is seen only INSIDE the shape's marks. No blend mode
             // can express that, which is why it is its own op rather than a layer variant.
@@ -387,7 +436,7 @@ pub fn stamp_now() -> String {
 
 /// Days-from-epoch → civil date (Howard Hinnant's algorithm). UTC; the house writes PT
 /// as a label on its own stamps and the renderer never parses this field.
-fn civil_stamp(epoch_secs: i64) -> String {
+pub(crate) fn civil_stamp(epoch_secs: i64) -> String {
     let days = epoch_secs.div_euclid(86_400);
     let rem = epoch_secs.rem_euclid(86_400);
     let z = days + 719_468;

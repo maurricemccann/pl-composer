@@ -22,16 +22,19 @@ pub enum SocketType {
     Audio,
     Value,
     Model,
+    /// A tracer job: his pen path over his art (S342). Not pixels until a look renders it.
+    Path,
     Shot,
     Spec,
 }
 
-pub const SOCKET_TYPES: [SocketType; 7] = [
+pub const SOCKET_TYPES: [SocketType; 8] = [
     SocketType::Media,
     SocketType::Curve,
     SocketType::Audio,
     SocketType::Value,
     SocketType::Model,
+    SocketType::Path,
     SocketType::Shot,
     SocketType::Spec,
 ];
@@ -44,6 +47,7 @@ impl SocketType {
             SocketType::Audio => "Audio",
             SocketType::Value => "Value",
             SocketType::Model => "Model",
+            SocketType::Path => "Path",
             SocketType::Shot => "Shot",
             SocketType::Spec => "Spec",
         }
@@ -58,6 +62,7 @@ impl SocketType {
             SocketType::Audio => "A track",
             SocketType::Value => "A number, constant or time-varying",
             SocketType::Model => "Geometry — a .blend, .glb, .fbx",
+            SocketType::Path => "A tracer job: his pen path over his art",
             SocketType::Shot => "What a card resolves to",
             SocketType::Spec => "Terminal",
         }
@@ -70,6 +75,7 @@ impl SocketType {
             SocketType::Audio => "The only source that produces motion from nothing.",
             SocketType::Value => "An envelope, a slider and an LFO are all Value. Envelope is a flavour, not a type.",
             SocketType::Model => "Not pixels yet. Render it to get Media; that stage is never implicit.",
+            SocketType::Path => "Not pixels yet. A look (chalk, velvet, bead...) renders it; the drawing order is his, never redrawn (S342).",
             SocketType::Shot => "Exactly one per card.",
             SocketType::Spec => "The markdown.",
         }
@@ -85,6 +91,7 @@ impl SocketType {
             SocketType::Audio => [0x2d, 0x8a, 0x6e], // process green — generates motion
             SocketType::Value => [0x5f, 0x93, 0xa3], // info slate — deliberately quietest
             SocketType::Model => [0xb0, 0x7d, 0x2a], // warn amber — one render from usable
+            SocketType::Path => [0x8c, 0x6a, 0x3e],  // pen umber — his hand, one render from pixels
             SocketType::Shot => [0xc0, 0x39, 0x2b],  // proof red — a resolved shot asserts
             SocketType::Spec => [0x1a, 0x15, 0x10],  // ink — terminal
         }
@@ -142,6 +149,7 @@ pub fn asset_socket(kind: &str) -> Option<SocketType> {
         "curve" => Some(SocketType::Curve),
         "audio" => Some(SocketType::Audio),
         "model" => Some(SocketType::Model),
+        "path" => Some(SocketType::Path),
         _ => None,
     }
 }

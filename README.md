@@ -21,6 +21,9 @@ Nothing in either one computes pixels. The graph carries intent; the renderer ev
 - **Asset library.** Browses the asset index with thumbnails, text search and type chips.
 - **Spec output.** The web board shows the exact spec text, with Copy and Download. The
   native app writes the spec and starts the render, streaming its log into the window.
+- **Cards and the render board.** A shot with a Tracer Render and a File to /curate node becomes one card: a job file the
+  house's loop renders, mixes and files to /curate. Both apps show every card in its lane. In the native app: `send card`
+  and `board` in the top bar; it opens on the last piece and needs no server.
 - **Parity between the two.** The Rust core is a port of `lib/emit.ts` and
   `lib/graph.ts`. A harness binary emits the spec from the same inputs so the two can be
   diffed byte for byte.

@@ -201,6 +201,14 @@ impl SnarlViewer<crate::graph::GNodeData> for PlViewer<'_> {
         // Scoped to this node's body Ui only — DragValue/ComboBox draw their own text
         // using the ambient style, and without this it inherits dark-ink-on-dark-node.
         ui.style_mut().visuals.override_text_color = Some(NODE_TEXT);
+        // The boxes too: light text in a light box read as an empty field (seen 12-28 in the real window).
+        let box_fill = Color32::from_rgb(0x33, 0x2a, 0x1e);
+        let ws = &mut ui.style_mut().visuals.widgets;
+        for w in [&mut ws.inactive, &mut ws.hovered, &mut ws.active, &mut ws.open] {
+            w.weak_bg_fill = box_fill;
+            w.bg_fill = box_fill;
+            w.fg_stroke.color = NODE_TEXT;
+        }
 
         let kind = snarl[node].kind;
         let params = kind_spec(kind).params;

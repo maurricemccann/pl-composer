@@ -33,10 +33,16 @@ pub enum NodeKind {
     Constant,
     Layer,
     Matte,
+    TracerRender,
+    Bed,
+    FileToCurate,
     Shot,
 }
 
-pub const ADDABLE_KINDS: [NodeKind; 6] = [
+pub const ADDABLE_KINDS: [NodeKind; 9] = [
+    NodeKind::TracerRender,
+    NodeKind::Bed,
+    NodeKind::FileToCurate,
     NodeKind::BlenderRender,
     NodeKind::EnvelopeExtract,
     NodeKind::Remap,
@@ -50,6 +56,7 @@ pub const ADDABLE_KINDS: [NodeKind; 6] = [
 /// buttons the founder has to already know the graph to sort. One source of truth for
 /// both (founder request, S280: see the logic before wiring anything).
 pub const NODE_GROUPS: &[(&str, &[NodeKind])] = &[
+    ("his hand — a pen path into a clip for /curate", &[NodeKind::TracerRender, NodeKind::Bed, NodeKind::FileToCurate]),
     ("render — geometry into pixels", &[NodeKind::BlenderRender]),
     ("value — a number to drive something", &[NodeKind::EnvelopeExtract, NodeKind::Remap, NodeKind::Constant]),
     ("combine — makes the picture", &[NodeKind::Layer, NodeKind::Matte]),
@@ -67,6 +74,9 @@ impl NodeKind {
             NodeKind::Constant => Some("constant"),
             NodeKind::Layer => Some("layer"),
             NodeKind::Matte => Some("matte"),
+            NodeKind::TracerRender => Some("tracer_render"),
+            NodeKind::Bed => Some("bed"),
+            NodeKind::FileToCurate => Some("file_to_curate"),
         }
     }
 
@@ -78,6 +88,9 @@ impl NodeKind {
             "constant" => Some(NodeKind::Constant),
             "layer" => Some(NodeKind::Layer),
             "matte" => Some(NodeKind::Matte),
+            "tracer_render" => Some(NodeKind::TracerRender),
+            "bed" => Some(NodeKind::Bed),
+            "file_to_curate" => Some(NodeKind::FileToCurate),
             _ => None,
         }
     }
@@ -122,6 +135,10 @@ pub struct KindSpec {
 
 const MEDIAISH: &[SocketType] = &[SocketType::Media, SocketType::Curve];
 const ONLY_MODEL: &[SocketType] = &[SocketType::Model];
+const ONLY_PATH: &[SocketType] = &[SocketType::Path];
+const ONLY_MEDIA: &[SocketType] = &[SocketType::Media];
+/// The house looks a pen path can be rendered in. One list: the look a tracer draws in is the technique its card is tagged with.
+pub const LOOKS: &[&str] = &["chalk", "paint", "velvet", "tension", "sand", "ripple", "loom", "flute", "caustic", "foil", "extrude", "vinyl", "shards", "rake", "frost", "patina", "blender-chalk", "blender-desk", "blender-carve", "blender-silk", "bead"];
 const ONLY_AUDIO: &[SocketType] = &[SocketType::Audio];
 const ONLY_VALUE: &[SocketType] = &[SocketType::Value];
 const ONLY_SHOT: &[SocketType] = &[SocketType::Shot];
@@ -210,6 +227,38 @@ pub fn kind_spec(kind: NodeKind) -> KindSpec {
             ],
             rank: 3,
         },
+        NodeKind::TracerRender => KindSpec {
+            label: "Tracer Render",
+            why: "His pen path drawn by one of the house looks (S342). The path is his; the look is the material. Never redrawn.",
+            inputs: vec![port("path", ONLY_PATH)],
+            output: Some(SocketType::Media),
+            params: vec![
+                ParamSpec { key: "look", label: "look", ty: ParamType::Select(LOOKS) },
+                ParamSpec { key: "seed", label: "seed", ty: ParamType::Number { min: 1.0, max: 9999.0, step: 1.0 } },
+            ],
+            rank: 0,
+        },
+        NodeKind::Bed => KindSpec {
+            label: "Bed",
+            why: "A music bed under the clip (tracer_music.py): the track ends with the drawing, then rings out. Every mix is word-checked.",
+            inputs: vec![port("media", ONLY_MEDIA), port("track", ONLY_AUDIO)],
+            output: Some(SocketType::Media),
+            params: vec![ParamSpec { key: "tail", label: "tail", ty: ParamType::Number { min: 2.0, max: 12.0, step: 0.5 } }],
+            rank: 1,
+        },
+        NodeKind::FileToCurate => KindSpec {
+            label: "File to /curate",
+            why: "The card. The clip goes to /curate unmarked with these words and tags; he rules there (his ruling 11-02).",
+            inputs: vec![port("media", ONLY_MEDIA)],
+            output: None,
+            params: vec![
+                ParamSpec { key: "kind", label: "kind", ty: ParamType::Select(&["generation technique, music", "traced, music", "cinematic"]) },
+                ParamSpec { key: "medium", label: "medium", ty: ParamType::Select(&["chalk", "paint", "ink", "wet paint", "enamel bead", "gold wire", "gold thread", "light", "oxidation", "melt"]) },
+                ParamSpec { key: "material", label: "material", ty: ParamType::Select(&["slate", "paper", "canvas", "black", "kraft", "oxblood velvet", "black lacquer", "sand", "pool water", "indigo cloth", "reeded glass", "foil", "vinyl", "broken glass", "pressed board", "frosted glass", "copper", "lacquered board"]) },
+                ParamSpec { key: "technique", label: "technique", ty: ParamType::Select(LOOKS) },
+            ],
+            rank: 4,
+        },
         NodeKind::Shot => KindSpec {
             label: "Shot",
             why: "What this card resolves to. Exactly one per card, and a graph can never contain another (§4).",
@@ -253,6 +302,19 @@ pub fn default_args(kind: NodeKind) -> Map<String, Value> {
         // obsidian otherwise. It is omitted from the emitted spec rather than written out.
         NodeKind::Matte => {
             m.insert("ground".into(), s("auto"));
+        }
+        NodeKind::TracerRender => {
+            m.insert("look".into(), s("velvet"));
+            m.insert("seed".into(), Value::from(342));
+        }
+        NodeKind::Bed => {
+            m.insert("tail".into(), Value::from(6));
+        }
+        NodeKind::FileToCurate => {
+            m.insert("kind".into(), s("generation technique, music"));
+            m.insert("medium".into(), s("paint"));
+            m.insert("material".into(), s("slate"));
+            m.insert("technique".into(), s("velvet"));
         }
         NodeKind::BlenderRender => {
             m.insert("fps".into(), s("@piece.fps"));
@@ -508,9 +570,22 @@ pub fn to_graph_nodes(nodes: &[GNode], edges: &[GEdge]) -> Vec<GraphNode> {
         let args = &n.data.args;
         match kind {
             NodeKind::Source | NodeKind::Shot => continue,
-            NodeKind::BlenderRender | NodeKind::EnvelopeExtract | NodeKind::Remap => {
+            NodeKind::Bed => {
+                // A bed needs both halves, like a matte: half-wired it says nothing.
+                let (Some(source), Some(track)) = (input_ref(&n.id, "media"), input_ref(&n.id, "track")) else { continue };
+                let mut a = Map::new();
+                a.insert("source".into(), s(&source));
+                a.insert("track".into(), s(&track));
+                for (k, v) in args {
+                    a.insert(k.clone(), v.clone());
+                }
+                out.push(GraphNode { op: "bed".into(), out: n.data.out.clone(), args: a });
+            }
+            NodeKind::BlenderRender | NodeKind::EnvelopeExtract | NodeKind::Remap | NodeKind::TracerRender | NodeKind::FileToCurate => {
                 let port = match kind {
                     NodeKind::BlenderRender => "model",
+                    NodeKind::TracerRender => "path",
+                    NodeKind::FileToCurate => "media",
                     NodeKind::EnvelopeExtract => "audio",
                     _ => "value",
                 };
@@ -581,7 +656,7 @@ pub fn to_graph_nodes(nodes: &[GNode], edges: &[GEdge]) -> Vec<GraphNode> {
 
 /* ─────────────────────────── spec ▶ canvas ─────────────────────────── */
 
-const COL: f32 = 240.0;
+const COL: f32 = 380.0; // a Tracer Render node with its look and seed is about 340 wide; 240 made neighbours overlap
 const ROW: f32 = 132.0;
 
 /// Rebuild the canvas from a graph.
@@ -635,6 +710,16 @@ pub fn from_graph_nodes(
         match kind {
             NodeKind::BlenderRender => {
                 links.push((rest.remove("source"), "model"));
+            }
+            NodeKind::TracerRender => {
+                links.push((rest.remove("source"), "path"));
+            }
+            NodeKind::Bed => {
+                links.push((rest.remove("source"), "media"));
+                links.push((rest.remove("track"), "track"));
+            }
+            NodeKind::FileToCurate => {
+                links.push((rest.remove("source"), "media"));
             }
             NodeKind::EnvelopeExtract => {
                 links.push((rest.remove("source"), "audio"));
@@ -778,8 +863,10 @@ pub fn canvas_for(shot: &Shot, by_id: &HashMap<String, Asset>) -> (Vec<GNode>, V
 /// A fresh, unused `v_`/`m_` identifier. Names are for humans; uniqueness is for the CLI.
 pub fn next_out(kind: NodeKind, nodes: &[GNode], asset_id: Option<&str>) -> Option<String> {
     let base = match kind {
-        NodeKind::Layer | NodeKind::Matte | NodeKind::Source | NodeKind::Shot => return None,
+        NodeKind::Layer | NodeKind::Matte | NodeKind::Source | NodeKind::Shot | NodeKind::FileToCurate => return None,
         NodeKind::BlenderRender => format!("m_{}", asset_id.unwrap_or("render")),
+        NodeKind::TracerRender => format!("m_{}", asset_id.unwrap_or("trace")),
+        NodeKind::Bed => "m_bed".to_string(),
         NodeKind::EnvelopeExtract => "v_energy".to_string(),
         NodeKind::Remap => "v_remap".to_string(),
         NodeKind::Constant => "v_const".to_string(),
@@ -838,6 +925,36 @@ mod tests {
             source_ids: ids.iter().map(|s| s.to_string()).collect(),
             nodes: None,
         }
+    }
+
+    /// S342's three kinds: a saved card graph comes back off the canvas exactly as it went on,
+    /// and a pen path can only enter through the tracer (it is not pixels until a look renders it).
+    #[test]
+    fn a_card_graph_round_trips_and_a_path_only_enters_the_tracer() {
+        let by_id = world(&[("p1", "path"), ("a1", "audio")]);
+        let saved: Vec<GraphNode> = serde_json::from_value(serde_json::json!([
+            { "op": "tracer_render", "out": "m_trace", "args": { "source": "p1", "look": "velvet", "seed": 342 } },
+            { "op": "bed", "out": "m_bed", "args": { "source": "m_trace", "track": "a1", "tail": 6 } },
+            { "op": "layer", "args": { "base": "m_bed", "blend": "screen", "opacity": 1 } },
+            { "op": "file_to_curate", "args": { "source": "m_bed", "kind": "traced, music", "medium": "paint" } }
+        ])).unwrap();
+        let mut sh = shot(&["p1", "a1"]);
+        sh.nodes = Some(saved.clone());
+        let back = round_trip(&sh, &by_id);
+        assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&saved).unwrap());
+
+        for kind in [NodeKind::Layer, NodeKind::Matte, NodeKind::Bed, NodeKind::FileToCurate, NodeKind::BlenderRender] {
+            assert!(kind_spec(kind).inputs.iter().all(|p| !p.accepts.contains(&SocketType::Path)), "{kind:?} must not take a raw path");
+        }
+        assert_eq!(kind_spec(NodeKind::TracerRender).inputs[0].accepts, &[SocketType::Path]);
+        assert_eq!(asset_socket("path"), Some(SocketType::Path));
+
+        // A bed with no track says nothing, like a half-wired matte.
+        sh.nodes = Some(serde_json::from_value(serde_json::json!([
+            { "op": "tracer_render", "out": "m_trace", "args": { "source": "p1", "look": "chalk" } },
+            { "op": "bed", "out": "m_bed", "args": { "source": "m_trace", "track": "gone", "tail": 6 } }
+        ])).unwrap());
+        assert!(round_trip(&sh, &by_id).iter().all(|n| n.op != "bed"));
     }
 
     /// The load-bearing property: a canvas seeded from the derived wiring must emit the
