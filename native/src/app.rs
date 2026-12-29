@@ -44,6 +44,11 @@ const UV: egui::Rect = egui::Rect { min: egui::pos2(0.0, 0.0), max: egui::pos2(1
 /// What a card looks like right now: the filed clip's poster, else the newest drawn frame, else his finished drawing.
 fn card_picture(pics: &mut Pictures, ctx: &egui::Context, c: &Card) -> Option<egui::TextureHandle> {
     if let Some(file) = &c.file {
+        // A traced clip opens on an empty ground, so its poster says little: the clip's last frame is the piece.
+        let clip = std::path::Path::new(DEFAULT_POSTERS).with_file_name("cinematic").join(file);
+        if let Some(t) = pics.clip_end(ctx, &format!("card:{}:end", c.id), clip) {
+            return Some(t);
+        }
         let poster = std::path::Path::new(DEFAULT_POSTERS).join(file).with_extension("jpg");
         if let Some(t) = pics.file(ctx, &format!("card:{}:poster", c.id), poster) {
             return Some(t);

@@ -19,6 +19,8 @@ const EDGE: u32 = 360;
 pub enum Src {
     File(PathBuf),
     Bytes(Vec<u8>),
+    /// The last frame of a clip, pulled once with ffmpeg and kept.
+    ClipEnd(PathBuf),
 }
 
 pub struct Pictures {
@@ -39,6 +41,7 @@ impl Default for Pictures {
                 let img = match src {
                     Src::File(p) => image::open(p).ok(),
                     Src::Bytes(b) => image::load_from_memory(&b).ok(),
+                    Src::ClipEnd(clip) => clip_end(&clip).and_then(|f| image::open(f).ok()),
                 };
                 // A picture that will not decode is skipped; the tile keeps its kind label.
                 let Some(img) = img else { continue };
@@ -91,10 +94,30 @@ impl Pictures {
         self.get(ctx, key, |_| path.is_file().then_some(Src::File(path)))
     }
 
+    /// The last frame of a clip. `None` while it loads, and for good when ffmpeg is not on this machine.
+    pub fn clip_end(&mut self, ctx: &egui::Context, key: &str, clip: PathBuf) -> Option<egui::TextureHandle> {
+        self.get(ctx, key, |_| clip.is_file().then_some(Src::ClipEnd(clip)))
+    }
+
     /// A picture already loaded under `key`, without asking for it.
     pub fn loaded(&self, key: &str) -> Option<egui::TextureHandle> {
         self.textures.get(key).cloned()
     }
+}
+
+/// A clip's last frame as a file, made once in `%LOCALAPPDATA%\PL Composer\frames`. A filed clip never changes, so the file is kept.
+fn clip_end(clip: &Path) -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("PL Composer").join("frames");
+    let out = dir.join(clip.file_stem()?).with_extension("jpg");
+    if !out.is_file() {
+        std::fs::create_dir_all(&dir).ok()?;
+        let mut cmd = std::process::Command::new("ffmpeg");
+        cmd.args(["-v", "error", "-y", "-sseof", "-1", "-i"]).arg(clip).args(["-update", "1", "-q:v", "4"]).arg(&out);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // no console window flashes up
+        cmd.status().ok()?;
+    }
+    out.is_file().then_some(out)
 }
 
 /// Where a clip's poster lives: `...\cinematic\X.mp4` -> `...\cinematic-poster\X.jpg`.
