@@ -21,6 +21,7 @@ pub mod board;
 pub mod bridge;
 pub mod emit;
 pub mod graph;
+pub mod pictures;
 pub mod types;
 pub mod viewer;
 

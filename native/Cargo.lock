@@ -1539,6 +1539,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2408,6 +2410,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui-snarl",
+ "image",
  "serde",
  "serde_json",
 ]

@@ -27,6 +27,8 @@ pub struct Card {
     pub piece: String,
     pub shot: String,
     pub look: String,
+    /// The pen path's folder: its finished drawing is the card's picture until a frame exists.
+    pub path: Option<String>,
     pub bed: Option<String>,
     pub created: String,
     pub lane: String,
@@ -70,6 +72,7 @@ pub fn read_cards(jobs_dir: &Path, queue_path: &Path) -> Result<Vec<Card>, Strin
             piece: text(job.get("piece")).unwrap_or_default(),
             shot: text(job.get("shot")).unwrap_or_default(),
             look: text(job.pointer("/render/look")).unwrap_or_default(),
+            path: text(job.pointer("/render/path_dir")),
             bed: text(job.pointer("/bed/track")),
             created: text(job.get("created")).unwrap_or_default(),
             lane: text(st.get("lane")).unwrap_or_else(|| "sent".into()),

@@ -10,6 +10,7 @@
 //! middle as the dark ink well §11 asks for, the spec and the render log on the right.
 
 use crate::board::{self, Card};
+use crate::pictures::{self, Pictures};
 use crate::bridge::{canvas_of, snarl_of, terminal_count};
 use crate::emit::{emit_spec, stamp_now};
 use crate::graph::{canvas_for, kind_spec, to_graph_nodes, GNodeData, NodeKind, NODE_GROUPS};
@@ -37,6 +38,31 @@ const DEFAULT_PYTHON: &str = r"C:\Users\maurr\miniforge3\python.exe";
 const DEFAULT_JOBS: &str = r"C:\dev\pl-tracers-hf\composer-jobs";
 const DEFAULT_QUEUE: &str = r"C:\Users\maurr\PSYCHED LUXURIES\_Jarvis\render-queue.json";
 const BOARD_PULL_SECS: u64 = 10;
+const DEFAULT_POSTERS: &str = r"C:\dev\pl-curves-gallery\public\cinematic-poster";
+const UV: egui::Rect = egui::Rect { min: egui::pos2(0.0, 0.0), max: egui::pos2(1.0, 1.0) };
+
+/// What a card looks like right now: the filed clip's poster, else the newest drawn frame, else his finished drawing.
+fn card_picture(pics: &mut Pictures, ctx: &egui::Context, c: &Card) -> Option<egui::TextureHandle> {
+    if let Some(file) = &c.file {
+        let poster = std::path::Path::new(DEFAULT_POSTERS).join(file).with_extension("jpg");
+        if let Some(t) = pics.file(ctx, &format!("card:{}:poster", c.id), poster) {
+            return Some(t);
+        }
+    }
+    let drawn = c.progress.as_deref().and_then(|p| p.split('/').next()?.parse::<u32>().ok()).unwrap_or(0);
+    if drawn > 0 {
+        // one picture per 100 frames: a render shows itself moving without decoding every frame
+        let step = (drawn / 100 * 100).max(1);
+        let frame = std::path::Path::new(DEFAULT_JOBS).join("out").join(&c.id).join(format!("f{step:05}.jpg"));
+        let got = pics.file(ctx, &format!("card:{}:f{step}", c.id), frame);
+        if let Some(t) = got.or_else(|| pics.loaded(&format!("card:{}:f{}", c.id, step.saturating_sub(100).max(1)))) {
+            return Some(t);
+        }
+    }
+    let dir = std::path::Path::new(c.path.as_deref()?);
+    let art = ["last.png", "art.png"].iter().map(|f| dir.join(f)).find(|f| f.is_file())?;
+    pics.file(ctx, &format!("card:{}:path", c.id), art)
+}
 
 /// Where the app remembers the last piece it had open, so one click lands back in the work.
 fn last_piece_file() -> Option<PathBuf> {
@@ -131,6 +157,7 @@ pub struct App {
     status: String,
 
     show_board: bool,
+    pics: Pictures,
     cards: Vec<Card>,
     board_err: Option<String>,
     board_pulled: Option<std::time::Instant>,
@@ -156,7 +183,8 @@ impl Default for App {
             rx: None,
             rendering: false,
             status: String::new(),
-            show_board: false,
+            show_board: true,
+            pics: Pictures::default(),
             cards: Vec::new(),
             board_err: None,
             board_pulled: None,
@@ -177,9 +205,9 @@ impl App {
                 app.load_piece();
             }
         }
-        // shortcut: lets a picture be taken of the board with no click; remove when the app has a screen test harness
-        if std::env::var("PL_COMPOSER_VIEW").as_deref() == Ok("board") {
-            app.show_board = true;
+        // shortcut: lets a picture be taken of the nodes with no click; remove when the app has a screen test harness
+        if std::env::var("PL_COMPOSER_VIEW").as_deref() == Ok("nodes") {
+            app.show_board = false;
         }
         app
     }
@@ -193,6 +221,7 @@ impl App {
         {
             Ok(m) => {
                 self.assets = m.assets;
+                self.pics.load_thumbs(&self.manifest_path);
                 self.by_id = self.assets.iter().map(|a| (a.id.clone(), a.clone())).collect();
                 self.status = format!("library: {} assets", self.assets.len());
             }
@@ -286,6 +315,7 @@ impl App {
 
     fn board_ui(&mut self, ui: &mut egui::Ui, text: egui::Color32) {
         let red = egui::Color32::from_rgb(0xe0, 0x5a, 0x48);
+        let ctx = ui.ctx().clone();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -310,6 +340,10 @@ impl App {
                     for c in in_lane {
                         egui::Frame::new().stroke(egui::Stroke::new(1.0, if lane == "failed" { red } else { GOLD_DIM })).corner_radius(4.0).inner_margin(6.0).show(ui, |ui| {
                             ui.set_width(ui.available_width());
+                            if let Some(t) = card_picture(&mut self.pics, &ctx, c) {
+                                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 200.0), egui::Sense::hover());
+                                ui.painter().image(t.id(), pictures::fit(&t, rect), UV, egui::Color32::WHITE);
+                            }
                             ui.colored_label(text, format!("{} · {}", c.piece, c.shot)).on_hover_text(&c.id);
                             let bed = c.bed.as_deref().and_then(|b| std::path::Path::new(b).file_stem()).map(|b| format!(" + {}", b.to_string_lossy())).unwrap_or_default();
                             ui.colored_label(text.gamma_multiply(0.7), format!("{}{}", c.look, bed));
@@ -591,10 +625,12 @@ impl eframe::App for App {
                 {
                     self.send_card();
                 }
-                if ui.selectable_label(self.show_board, "board").on_hover_text("Every card and the lane it is in.").clicked() {
-                    self.show_board = !self.show_board;
-                    if self.show_board {
-                        self.pull_board();
+                for (label, on, why) in [("board", true, "Every card and the lane it is in."), ("nodes", false, "The nodes that make this shot's card.")] {
+                    if ui.selectable_label(self.show_board == on, label).on_hover_text(why).clicked() {
+                        self.show_board = on;
+                        if on {
+                            self.pull_board();
+                        }
                     }
                 }
             });
@@ -636,19 +672,38 @@ impl eframe::App for App {
             ui.label(format!("{} shown", matching.len()));
             ui.separator();
 
-            egui::containers::ScrollArea::vertical().max_height(ui.available_height() - 220.0).show(ui, |ui| {
-                for a in &matching {
-                    let dur = a.duration.map(|d| format!("  {d:.1}s")).unwrap_or_default();
-                    // Truncated, with the whole name on hover: one long file name must not widen the panel and squeeze the canvas.
-                    if ui
-                        .add(egui::Button::new(format!("{}{}", a.name, dur)).truncate())
-                        .on_hover_text(&a.name)
-                        .on_hover_text(&a.path)
-                        .clicked()
-                    {
-                        self.add_source_node(a);
+            egui::containers::ScrollArea::vertical().max_height(ui.available_height() - 60.0).show(ui, |ui| {
+                // Tiles, not rows: he picks an element by what it looks like. Only tiles on screen ask for their picture.
+                let ctx = ui.ctx().clone();
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    for a in &matching {
+                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(126.0, 146.0), egui::Sense::click());
+                        if ui.is_rect_visible(rect) {
+                            let frame = egui::Rect::from_min_size(rect.min, egui::vec2(126.0, 126.0));
+                            ui.painter().rect_filled(frame, 4.0, WELL);
+                            match self.pics.asset(&ctx, a) {
+                                Some(t) => {
+                                    ui.painter().image(t.id(), pictures::fit(&t, frame.shrink(2.0)), UV, egui::Color32::WHITE);
+                                }
+                                None => {
+                                    ui.painter().text(frame.center(), egui::Align2::CENTER_CENTER, &a.kind, egui::FontId::proportional(13.0), GOLD_DIM);
+                                }
+                            }
+                            if resp.hovered() {
+                                ui.painter().rect_stroke(frame, 4.0, egui::Stroke::new(1.5, GOLD), egui::StrokeKind::Inside);
+                            }
+                            // The end of a name is the part that differs ("...music-20261102cs-00"), so that is the part kept.
+                            let n = a.name.chars().count();
+                            let short = if n > 20 { format!("…{}", a.name.chars().skip(n - 19).collect::<String>()) } else { a.name.clone() };
+                            ui.painter().text(egui::pos2(rect.center().x, rect.max.y), egui::Align2::CENTER_BOTTOM, short, egui::FontId::proportional(11.0), ui.visuals().text_color());
+                        }
+                        let dur = a.duration.map(|d| format!("  {d:.1}s")).unwrap_or_default();
+                        if resp.on_hover_text(format!("{}{}", a.name, dur)).on_hover_text(&a.path).clicked() {
+                            self.add_source_node(a);
+                        }
                     }
-                }
+                });
             });
 
             // The legend the founder asked for (S280): what the colours mean and what
@@ -845,7 +900,7 @@ impl eframe::App for App {
                 });
                 return;
             }
-            let mut viewer = PlViewer { by_id: &self.by_id, last_refusal: self.refusal.take() };
+            let mut viewer = PlViewer { by_id: &self.by_id, last_refusal: self.refusal.take(), pics: &mut self.pics };
             let style = SnarlStyle {
                 collapsible: Some(true),
                 bg_frame: Some(egui::Frame::new().fill(WELL)),

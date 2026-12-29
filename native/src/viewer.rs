@@ -25,6 +25,7 @@ pub struct PlViewer<'a> {
     /// Last refusal, surfaced in the status bar. A refused wire that says nothing is
     /// indistinguishable from a bug in the mouse.
     pub last_refusal: Option<String>,
+    pub pics: &'a mut crate::pictures::Pictures,
 }
 
 fn col(rgb: [u8; 3]) -> Color32 {
@@ -185,7 +186,7 @@ impl SnarlViewer<crate::graph::GNodeData> for PlViewer<'_> {
     }
 
     fn has_body(&mut self, node: &crate::graph::GNodeData) -> bool {
-        !kind_spec(node.kind).params.is_empty()
+        node.kind == NodeKind::Source || !kind_spec(node.kind).params.is_empty()
     }
 
     /// Parameters live on the node, not in a side panel. On a graph this small, walking
@@ -211,6 +212,15 @@ impl SnarlViewer<crate::graph::GNodeData> for PlViewer<'_> {
         }
 
         let kind = snarl[node].kind;
+        if kind == NodeKind::Source {
+            // An element on the canvas shows itself, not just its file name.
+            let asset = self.asset_of(&snarl[node]).cloned();
+            if let Some(t) = asset.and_then(|a| self.pics.asset(ui.ctx(), &a)) {
+                let s = t.size_vec2();
+                ui.add(egui::Image::new((t.id(), s * (140.0 / s.x).min(140.0 / s.y))));
+            }
+            return;
+        }
         let params = kind_spec(kind).params;
         let args = &mut snarl[node].args;
 

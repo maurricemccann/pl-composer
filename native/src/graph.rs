@@ -657,7 +657,7 @@ pub fn to_graph_nodes(nodes: &[GNode], edges: &[GEdge]) -> Vec<GraphNode> {
 /* ─────────────────────────── spec ▶ canvas ─────────────────────────── */
 
 const COL: f32 = 380.0; // a Tracer Render node with its look and seed is about 340 wide; 240 made neighbours overlap
-const ROW: f32 = 132.0;
+const ROW: f32 = 215.0; // an element node carries its picture (140 tall) under the header
 
 /// Rebuild the canvas from a graph.
 ///
