@@ -1,0 +1,56 @@
+{
+ "piece": "pl-0259-chalk",
+ "target": "remotion → openmontage",
+ "fps": 30,
+ "resolution": "1080x1920",
+ "shots": [
+  {
+   "id": "shot_01",
+   "title": "PL-0259 chalk",
+   "duration": 67,
+   "sourceIds": [
+    "d45dc74065ef",
+    "1efa8337fb55"
+   ],
+   "nodes": [
+    {
+     "op": "tracer_render",
+     "out": "m_trace",
+     "args": {
+      "source": "d45dc74065ef",
+      "look": "chalk",
+      "seed": 342
+     }
+    },
+    {
+     "op": "bed",
+     "out": "m_bed",
+     "args": {
+      "source": "m_trace",
+      "track": "1efa8337fb55",
+      "tail": 6
+     }
+    },
+    {
+     "op": "layer",
+     "args": {
+      "base": "m_bed",
+      "blend": "screen",
+      "opacity": 1
+     }
+    },
+    {
+     "op": "file_to_curate",
+     "args": {
+      "source": "m_bed",
+      "kind": "traced, music",
+      "medium": "chalk",
+      "material": "slate",
+      "technique": "chalk",
+      "piece": "PL-0259"
+     }
+    }
+   ]
+  }
+ ]
+}

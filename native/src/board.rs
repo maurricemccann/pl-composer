@@ -145,9 +145,39 @@ pub fn write_job(jobs_dir: &Path, job: &Value) -> Result<String, String> {
     Ok(id.to_string())
 }
 
+/// "4 min ago" from a UTC stamp like `2026-12-29T04:56:37.000Z`. An age needs no time zone, so a card never shows
+/// tomorrow's date at 9 PM the way the raw stamp did. `None` when the stamp is not that shape.
+pub fn age(iso: &str, now_secs: i64) -> Option<String> {
+    let n = |r: std::ops::Range<usize>| iso.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (h, mi) = (n(11..13)?, n(14..16)?);
+    // days from civil (Howard Hinnant), the inverse of emit::civil_stamp
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    let mins = (now_secs - (days * 86_400 + h * 3600 + mi * 60)) / 60;
+    Some(match mins {
+        i64::MIN..=0 => "just now".into(),
+        1..=89 => format!("{mins} min ago"),
+        90..=2879 => format!("{} hours ago", mins / 60),
+        _ => format!("{} days ago", mins / 1440),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_shows_its_age_not_a_utc_clock() {
+        // 2026-12-29T04:56:00Z is epoch 1798520160 (the first card sent from this app)
+        assert_eq!(age("2026-12-29T04:56:37.000Z", 1_798_520_160 + 240).as_deref(), Some("4 min ago"));
+        assert_eq!(age("2026-12-29T04:56:37.000Z", 1_798_520_160 + 3 * 86_400).as_deref(), Some("3 days ago"));
+        assert_eq!(age("2026-12-29 04:56", 1_798_520_160 + 7200).as_deref(), Some("2 hours ago"));
+        assert_eq!(age("soon", 0), None);
+    }
 
     fn asset(id: &str, kind: &str, path: &str) -> Asset {
         serde_json::from_value(json!({ "id": id, "kind": kind, "name": id, "path": path })).unwrap()

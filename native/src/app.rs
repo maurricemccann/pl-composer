@@ -286,6 +286,7 @@ impl App {
 
     fn board_ui(&mut self, ui: &mut egui::Ui, text: egui::Color32) {
         let red = egui::Color32::from_rgb(0xe0, 0x5a, 0x48);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.add_space(10.0);
@@ -321,8 +322,9 @@ impl App {
                             if let Some(n) = &c.note {
                                 ui.colored_label(red, n.chars().take(80).collect::<String>()).on_hover_text(n);
                             }
-                            let when = c.at.as_deref().unwrap_or(&c.created);
-                            ui.colored_label(text.gamma_multiply(0.5), when.get(5..16).unwrap_or(when).replace('T', " "));
+                            // the sent time: always UTC with a Z. The watcher's own `at` is local with no zone, so an age from it would be hours off.
+                            let when = c.created.as_str();
+                            ui.colored_label(text.gamma_multiply(0.5), board::age(when, now).map(|a| format!("sent {a}")).unwrap_or_else(|| when.to_string())).on_hover_text(format!("{when} (UTC)"));
                         });
                         ui.add_space(4.0);
                     }
