@@ -12,9 +12,9 @@ Nothing in either one computes pixels. The graph carries intent; the renderer ev
 - **Pieces and shots.** A piece is an ordered list of shots, each with sources, a
   duration and a transition (cut, dissolve, black, wipe, slide; the native app also
   keeps white).
-- **Typed node graph.** Seven socket types (Media, Curve, Audio, Value, Model, Shot,
+- **Typed node graph.** Eight socket types (Media, Curve, Audio, Value, Model, Path, Shot,
   Spec), strictly validated, so an invalid wire is refused with a reason. Node kinds:
-  source, Blender render, envelope extract, remap, constant, layer, matte and shot.
+  source, Blender render, tracer render, bed, file to /curate, envelope extract, remap, constant, layer, matte and shot.
 - **Default wiring.** A shot with no explicit graph is seeded from its attached assets:
   the first media asset is the base, later ones overlay with a `screen` blend, and a 3D
   model is rendered to media before it is composited.
