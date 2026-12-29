@@ -36,6 +36,11 @@ pub struct Card {
     pub file: Option<String>,
     pub note: Option<String>,
     pub at: Option<String>,
+    /// The render before the bed is on it; the filed clip is found from `file`.
+    pub clip: Option<String>,
+    /// Where the card came from, so it can open its own nodes. Only cards sent from this app carry it.
+    pub piece_file: Option<String>,
+    pub shot_id: Option<String>,
 }
 
 fn text(v: Option<&Value>) -> Option<String> {
@@ -83,6 +88,9 @@ pub fn read_cards(jobs_dir: &Path, queue_path: &Path) -> Result<Vec<Card>, Strin
             file: text(st.get("file")),
             note: text(st.get("note")).or_else(|| q.and_then(|q| text(q.get("note")))),
             at: text(st.get("at")),
+            clip: text(st.get("mp4")),
+            piece_file: text(job.pointer("/composer/piece_file")),
+            shot_id: text(job.pointer("/composer/shot")),
             id,
         });
     }

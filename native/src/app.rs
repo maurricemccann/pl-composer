@@ -41,6 +41,10 @@ const BOARD_PULL_SECS: u64 = 10;
 const DEFAULT_POSTERS: &str = r"C:\dev\pl-curves-gallery\public\cinematic-poster";
 const UV: egui::Rect = egui::Rect { min: egui::pos2(0.0, 0.0), max: egui::pos2(1.0, 1.0) };
 
+fn full_path(p: &str) -> String {
+    std::fs::canonicalize(p).map(|f| f.to_string_lossy().trim_start_matches(r"\\?\").to_string()).unwrap_or_else(|_| p.to_string())
+}
+
 /// What a card looks like right now: the filed clip's poster, else the newest drawn frame, else his finished drawing.
 fn card_picture(pics: &mut Pictures, ctx: &egui::Context, c: &Card) -> Option<egui::TextureHandle> {
     if let Some(file) = &c.file {
@@ -280,7 +284,7 @@ impl App {
 
     fn remember_piece(&self) {
         let Some(f) = last_piece_file() else { return };
-        let full = std::fs::canonicalize(&self.piece_path).map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string()).unwrap_or_else(|_| self.piece_path.clone());
+        let full = full_path(&self.piece_path);
         if let Some(dir) = f.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -303,12 +307,19 @@ impl App {
     /// The open shot becomes one card: a job file the house's loop renders, mixes and files to /curate.
     fn send_card(&mut self) {
         self.commit_shot();
+        // Saved first: the card remembers this file so it can open its own nodes later, and the file must hold what was sent.
+        self.save_piece();
         let Some(shot) = self.shot_idx.and_then(|i| self.piece.shots.get(i)) else {
             self.status = "open a shot first".into();
             return;
         };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-        match board::job_for(&self.piece, shot, &self.by_id, now).and_then(|job| board::write_job(std::path::Path::new(DEFAULT_JOBS), &job)) {
+        let from = serde_json::json!({ "piece_file": full_path(&self.piece_path), "shot": shot.id });
+        let made = board::job_for(&self.piece, shot, &self.by_id, now).map(|mut job| {
+            job["composer"] = from;
+            job
+        });
+        match made.and_then(|job| board::write_job(std::path::Path::new(DEFAULT_JOBS), &job)) {
             Ok(id) => {
                 self.status = format!("card sent: {id}");
                 self.show_board = true;
@@ -321,6 +332,9 @@ impl App {
     fn board_ui(&mut self, ui: &mut egui::Ui, text: egui::Color32) {
         let red = egui::Color32::from_rgb(0xe0, 0x5a, 0x48);
         let ctx = ui.ctx().clone();
+        // what he clicked, acted on after the lanes are drawn (the lanes borrow the cards)
+        let mut play: Option<PathBuf> = None;
+        let mut open: Option<(String, Option<String>)> = None;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -346,8 +360,21 @@ impl App {
                         egui::Frame::new().stroke(egui::Stroke::new(1.0, if lane == "failed" { red } else { GOLD_DIM })).corner_radius(4.0).inner_margin(6.0).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             if let Some(t) = card_picture(&mut self.pics, &ctx, c) {
-                                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 200.0), egui::Sense::hover());
+                                let clip = match &c.file {
+                                    Some(f) => Some(std::path::Path::new(DEFAULT_POSTERS).with_file_name("cinematic").join(f)),
+                                    None => c.clip.as_ref().map(PathBuf::from),
+                                }
+                                .filter(|f| f.is_file());
+                                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 200.0), if clip.is_some() { egui::Sense::click() } else { egui::Sense::hover() });
                                 ui.painter().image(t.id(), pictures::fit(&t, rect), UV, egui::Color32::WHITE);
+                                if let Some(clip) = clip {
+                                    if resp.hovered() {
+                                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "▶", egui::FontId::proportional(42.0), GOLD);
+                                    }
+                                    if resp.on_hover_text("play the clip").clicked() {
+                                        play = Some(clip);
+                                    }
+                                }
                             }
                             ui.colored_label(text, format!("{} · {}", c.piece, c.shot)).on_hover_text(&c.id);
                             let bed = c.bed.as_deref().and_then(|b| std::path::Path::new(b).file_stem()).map(|b| format!(" + {}", b.to_string_lossy())).unwrap_or_default();
@@ -357,6 +384,11 @@ impl App {
                             }
                             if let Some(f) = &c.file {
                                 ui.hyperlink_to(f.trim_start_matches("pl-short-his-"), "https://pl-curve-library.psychedluxuries.workers.dev/curate").on_hover_text("opens Curate, where you rule on it");
+                            }
+                            if let Some(f) = c.piece_file.as_ref().filter(|f| std::path::Path::new(f).is_file()) {
+                                if ui.small_button("nodes").on_hover_text("open the nodes that made this card").clicked() {
+                                    open = Some((f.clone(), c.shot_id.clone()));
+                                }
                             }
                             if let Some(n) = &c.note {
                                 ui.colored_label(red, n.chars().take(80).collect::<String>()).on_hover_text(n);
@@ -370,6 +402,25 @@ impl App {
                 });
             }
         });
+        if let Some(clip) = play {
+            // the clip in his own player: no video decoder is built into this app
+            let mut cmd = std::process::Command::new("cmd");
+            cmd.args(["/C", "start", ""]).arg(&clip);
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+            if let Err(e) = cmd.spawn() {
+                self.status = format!("could not play {}: {e}", clip.display());
+            }
+        }
+        if let Some((file, shot)) = open {
+            self.piece_path = file;
+            self.load_piece();
+            if let Some(i) = shot.and_then(|id| self.piece.shots.iter().position(|s| s.id == id)) {
+                self.shot_idx = None;
+                self.open_shot(i);
+            }
+            self.show_board = false;
+        }
     }
 
     /* ───────────────────────── shots ───────────────────────── */
